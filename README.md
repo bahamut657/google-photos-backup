@@ -63,9 +63,29 @@ Run without headless mode:
 node index.js --headless=false
 ```
 
+## How files are organized by date
+
+Each file is saved in `download/<year>/<month>/` (e.g. `download/2023/4/`). The date is taken from the first source that provides a valid one:
+
+1. EXIF `DateTimeOriginal`
+2. EXIF `CreateDate`
+3. The file name, in one of these formats:
+   - compact date `YYYYMMDD` (e.g. `IMG_20230415_123456.jpg`, `PXL_20230415_...`, `IMG-20230415-WA0001.jpg`)
+   - date with separators `YYYY-MM-DD`, `YYYY_MM_DD` or `YYYY.MM.DD` (e.g. `Screenshot_2023-04-15-12-34-56.png`, `2023-04-15 12.34.56.jpg`)
+   - a Unix timestamp in seconds (10 digits) or milliseconds (13 digits) as the whole name (e.g. `1681556096000.jpg`)
+4. The date shown on the Google Photos page (English interface only)
+
+EXIF dates that are zeroed (`0000:00:00`), set to a default (1970-01-01, 1904-01-01) or in the future are ignored. Dates from the file name must be real calendar dates, from 1990 onwards and not in the future. The source used is shown in the log, e.g. `Download Complete: 2023/4/IMG-20230415-WA0001.jpg (Filename)`.
+
+## Tests
+
+```bash
+npm test
+```
+
 ## Bugs
 
-- If an image has no EXIF data, it will be saved in the `download/1970/1` folder.
+- If no source provides a valid date (no usable EXIF data, no date in the file name and none on the page), the file is saved in the `download/1970/1` folder.
 
 ## Credits
 [perkeep/gphotos-cdp](https://github.com/perkeep/gphotos-cdp)

@@ -6,6 +6,7 @@ import fsP from 'node:fs/promises'
 import fs from 'node:fs'
 import { exiftool } from 'exiftool-vendored'
 import ua from 'user-agents'
+import { dateFromFilename, isValidExifDate } from './mediaDate.js'
 
 const userAgent = new ua({
   platform: 'MacIntel', // 'Win32', 'Linux ...'
@@ -46,38 +47,40 @@ const saveProgress = async (page) => {
     console.log('Current URL does not start with https://photos.google.com, not saving progress.');
   }
 }
-const getMonthAndYear = async (metadata, page) => {
-  let year = 1970
-  let month = 1
-  let dateType = "default"
-  if (metadata.DateTimeOriginal) {
-    year = metadata.DateTimeOriginal.year
-    month = metadata.DateTimeOriginal.month
-    dateType = "DateTimeOriginal"
-  } else if (metadata.CreateDate) {
-    year = metadata.CreateDate.year
-    month = metadata.CreateDate.month
-    dateType = "CreateDate"
-  } else {
-    // if metadata is not available, we try to get the date from the html
-    console.log('Metadata not found, trying to get date from html')
-    const data = await page.request.get(page.url())
-    const html = await data.text()
-
-    const regex = /aria-label="(Photo|Video) - (Landscape|Portrait|Square) - ([A-Za-z]{3} \d{1,2}, \d{4}, \d{1,2}:\d{2}:\d{2} [APM]{2})"/
-    const match = regex.exec(html)
-
-    if (match) {
-      const dateString = match[3].replace(/\u202F/g, ' ') // Remove U+202F character
-      const date = new Date(dateString)
-      if (date.toString() !== 'Invalid Date') {
-        year = date.getFullYear()
-        month = date.getMonth() + 1
-        dateType = "HTML"
-      }
+/*
+  Resolves the year/month of a media file using, in order:
+  EXIF DateTimeOriginal -> EXIF CreateDate -> file name -> Google Photos page (HTML) -> 1970/1
+*/
+const getMonthAndYear = async (metadata, page, fileName) => {
+  for (const tag of ['DateTimeOriginal', 'CreateDate']) {
+    const value = metadata[tag]
+    if (isValidExifDate(value)) {
+      return { year: value.year, month: value.month, dateType: tag }
     }
   }
-  return { year, month, dateType }
+
+  const fromFilename = dateFromFilename(fileName)
+  if (fromFilename) {
+    return { ...fromFilename, dateType: 'Filename' }
+  }
+
+  // if neither metadata nor file name provide a date, we try to get the date from the html
+  console.log('Metadata not found, trying to get date from html')
+  const data = await page.request.get(page.url())
+  const html = await data.text()
+
+  const regex = /aria-label="(Photo|Video) - (Landscape|Portrait|Square) - ([A-Za-z]{3} \d{1,2}, \d{4}, \d{1,2}:\d{2}:\d{2} [APM]{2})"/
+  const match = regex.exec(html)
+
+  if (match) {
+    const dateString = match[3].replace(/\u202F/g, ' ') // Remove U+202F character
+    const date = new Date(dateString)
+    if (date.toString() !== 'Invalid Date') {
+      return { year: date.getFullYear(), month: date.getMonth() + 1, dateType: 'HTML' }
+    }
+  }
+
+  return { year: 1970, month: 1, dateType: 'default' }
 }
 
 (async () => {
@@ -169,7 +172,7 @@ const downloadPhoto = async (page, overwrite = false) => {
 
   const metadata = await exiftool.read(temp)
 
-  const date = await getMonthAndYear(metadata, page)
+  const date = await getMonthAndYear(metadata, page, fileName)
   const year = date.year
   const month = date.month
   try {
@@ -178,7 +181,7 @@ const downloadPhoto = async (page, overwrite = false) => {
 
 
     await moveFile(temp, path, { overwrite })
-    console.log('Download Complete:', `${year}/${month}/${fileName}`)
+    console.log('Download Complete:', `${year}/${month}/${fileName} (${date.dateType})`)
   } catch (error) {
     const randomNumber = Math.floor(Math.random() * 1000000)
     const fileName = await download.suggestedFilename().replace(/(\.[\w\d_-]+)$/i, `_${randomNumber}$1`)
@@ -191,7 +194,7 @@ const downloadPhoto = async (page, overwrite = false) => {
     }
 
     await moveFile(temp, `${downloadFilePath}`)
-    console.log('Download Complete:', `${downloadFilePath}`)
+    console.log('Download Complete:', `${downloadFilePath} (${date.dateType})`)
   }
 }
 
