@@ -63,6 +63,39 @@ Run without headless mode:
 node index.js --headless=false
 ```
 
+## Removing downloaded items from Google Photos (optional)
+
+With the `--delete-after-download` switch, the tool moves every photo/video it has safely downloaded to the Google Photos **trash**, so you don't have to clean up the library by hand. Without the switch nothing is ever removed. The switch can be combined with `--headless=false`, in any order:
+
+```bash
+node index.js --delete-after-download
+node index.js --delete-after-download --headless=false
+```
+
+How it works:
+
+- **Verification.** An item becomes deletable only if its download is verified: the final file exists in `download/`, it is not empty, and its size equals the size of the file the browser downloaded. Items that fail to download or fail verification are never removed (a warning is printed).
+- **Pending registry.** Verified items are recorded in `.pending-deletion.json` as soon as they are downloaded. If this file becomes corrupt the tool stops instead of overwriting it; fix or remove it by hand.
+- **Deletion only at the end of a regular run.** Items are moved to the trash only after the download reaches the latest photo. If the run stops for any other reason (error, timeout, Ctrl+C), nothing is removed and the pending items stay in `.pending-deletion.json`.
+- **Re-check before trashing.** Right before moving an item to the trash, the tool checks again that its local file still exists with the recorded size. If it doesn't, the item is skipped and stays pending.
+- **Trash only.** Items are moved to the trash, never permanently deleted, and the trash is never emptied. Google keeps them there for its trash retention period.
+- **Retries.** Items that could not be moved to the trash (for example because the Google Photos page changed) stay in `.pending-deletion.json` and are retried by the next regular run that uses the switch. If you have already removed such an item by hand, delete its entry from `.pending-deletion.json` to stop the warnings.
+- **Deletion log.** Every trashed item is appended to `deleted.log` (one JSON object per line: Google Photos URL, local path, size, deletion time). The tool never removes entries from it.
+
+A summary (moved to trash / skipped / failed) is printed at the end of the run.
+
+### After a run that removed items
+
+The last downloaded photo, saved in `.lastdone`, has been moved to the trash too. The next run (with or without the switch) detects this and stops with a message. Before running again, set `.lastdone` to the oldest photo still in the library, as described in [Create .lastdone file](#create-lastdone-file).
+
+### Restoring items
+
+Open the Google Photos **Trash** (https://photos.google.com/trash), select the items and choose **Restore**. Use the URLs and file names in `deleted.log` to find what the tool removed.
+
+The trash step depends on the Google Photos web interface (the `#` shortcut and the "Move to trash" / "Sposta nel cestino" button in the confirmation dialog), which may change. When it does, trashing fails and items stay pending; nothing else is removed.
+
+If Google shows a different dialog instead of the confirmation (for example the one-time notice about the trash retention period changing to 30 days), the tool closes it without confirming and reports the item as failed. Open any photo in Google Photos, press `#`, accept the notice, then cancel the confirmation that follows; the next run will work normally.
+
 ## How files are organized by date
 
 Each file is saved in `download/<year>/<month>/` (e.g. `download/2023/4/`). The date is taken from the first source that provides a valid one:

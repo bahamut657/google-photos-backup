@@ -2,3 +2,7 @@ node_modules
 yarn.lock
 test.js
 .lastdone
+.pending-deletion.json
+.pending-deletion.json.*.tmp
+deleted.log
+session

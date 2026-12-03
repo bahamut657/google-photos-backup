@@ -7,6 +7,7 @@ import fs from 'node:fs'
 import { exiftool } from 'exiftool-vendored'
 import ua from 'user-agents'
 import { dateFromFilename, isValidExifDate } from './mediaDate.js'
+import { parseArgs, verifyDownload, buildFallbackPath, loadRegistry, upsertPending, removePending, appendDeletionLog, isTrashed } from './deletion.js'
 
 const userAgent = new ua({
   platform: 'MacIntel', // 'Win32', 'Linux ...'
@@ -18,13 +19,11 @@ chromium.use(stealth())
 const timeoutValue = 300000
 const userDataDir = './session'
 const downloadPath = './download'
+const pendingDeletionFile = '.pending-deletion.json'
+const deletionLogFile = 'deleted.log'
 
-let headless = true
-
-// accept --headless=false argument to run in headful mode
-if (process.argv[2] === '--headless=false') {
-  headless = false
-}
+// --headless=false runs in headful mode, --delete-after-download enables deletion (any order)
+const { headless, deleteAfterDownload } = parseArgs(process.argv.slice(2))
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -32,6 +31,12 @@ const getProgress = async () => {
   try {
     const lastDone = await fsP.readFile('.lastdone', 'utf-8')
     if (lastDone === '') throw new Error('Please add the starting link in .lastdone file')
+    if (await isTrashed(deletionLogFile, clean(lastDone.trim()))) {
+      throw new Error(
+        `The start photo in .lastdone was moved to the Google Photos trash by a previous run (see ${deletionLogFile}). ` +
+        'Please set .lastdone to the oldest photo still in the library.'
+      )
+    }
     return lastDone
   } catch (error) {
     throw new Error(error)
@@ -87,6 +92,17 @@ const getMonthAndYear = async (metadata, page, fileName) => {
   const startLink = await getProgress()
   console.log('Starting from:', new URL(startLink).href)
 
+  if (deleteAfterDownload) {
+    // fail before opening the browser if the registry is corrupt (it is never overwritten)
+    const pending = await loadRegistry(pendingDeletionFile)
+    console.log(`Delete after download enabled: ${pending.length} item(s) already pending deletion`)
+  }
+
+  // with --delete-after-download, every verified download is recorded as pending deletion
+  const recordPending = async (result) => {
+    if (deleteAfterDownload && result) await upsertPending(pendingDeletionFile, result)
+  }
+
   const browser = await chromium.launchPersistentContext(path.resolve(userDataDir), {
     headless,
     channel: 'chromium',
@@ -118,7 +134,7 @@ const getMonthAndYear = async (metadata, page, fileName) => {
   /*
     We download the first (Oldest) photo and overwrite it if it already exists. Otherwise running first time, it will skip the first photo.
   */
-  await downloadPhoto(page, true)
+  await recordPending(await downloadPhoto(page, true))
 
   while (true) {
     const currentUrl = await page.url()
@@ -144,14 +160,26 @@ const getMonthAndYear = async (metadata, page, fileName) => {
         timeout: timeoutValue,
       })
 
-    await downloadPhoto(page)
+    await recordPending(await downloadPhoto(page))
     await saveProgress(page)
   }
+
+  // only reached after "Reached the latest photo": any error or timeout above ends the run without deleting
+  if (deleteAfterDownload) {
+    await runDeletionPhase(page)
+  }
+
   await browser.close()
   await exiftool.end()
 })()
 
+/*
+  Downloads the photo/video currently open in the viewer and moves it to download/<year>/<month>/.
+  Returns { url, localPath, size } when the saved file is verified (exists, size > 0, same size as
+  the temporary file the browser downloaded), or null when the download was skipped or not verified.
+*/
 const downloadPhoto = async (page, overwrite = false) => {
+  const url = clean(page.url())
   const downloadPromise = page.waitForEvent('download', {
     timeout: timeoutValue
   })
@@ -164,50 +192,43 @@ const downloadPhoto = async (page, overwrite = false) => {
     download = await downloadPromise
   } catch (error) {
     console.log('There was an error while downloading the photo, Skipping...', page.url())
-    return
+    return null
   }
 
   const temp = await download.path()
   const fileName = await download.suggestedFilename()
+  const { size: tempSize } = await fsP.stat(temp)
 
   const metadata = await exiftool.read(temp)
 
   const date = await getMonthAndYear(metadata, page, fileName)
   const year = date.year
   const month = date.month
+  let localPath
   try {
-    let path = `${downloadPath}/${year}/${month}/${fileName}`
-    path = validatePath(path)
+    localPath = validatePath(`${downloadPath}/${year}/${month}/${fileName}`)
 
-
-    await moveFile(temp, path, { overwrite })
+    await moveFile(temp, localPath, { overwrite })
     console.log('Download Complete:', `${year}/${month}/${fileName} (${date.dateType})`)
   } catch (error) {
+    // fallback: randomized name in the same folder, truncated if too long (e.g. ENAMETOOLONG)
     const randomNumber = Math.floor(Math.random() * 1000000)
-    const fileName = await download.suggestedFilename().replace(/(\.[\w\d_-]+)$/i, `_${randomNumber}$1`)
-
-    var downloadFilePath = path
-
-    // check for long paths that could result in ENAMETOOLONG and truncate if necessary
-    if (downloadFilePath.length > 225) {
-      downloadFilePath = truncatePath(downloadFilePath)
+    localPath = buildFallbackPath(`${downloadPath}/${year}/${month}`, fileName, randomNumber)
+    try {
+      await moveFile(temp, localPath)
+      console.log('Download Complete:', `${localPath} (${date.dateType})`)
+    } catch (fallbackError) {
+      console.warn(`WARNING: could not save ${url} (${localPath}): ${fallbackError.message}`)
+      return null
     }
-
-    await moveFile(temp, `${downloadFilePath}`)
-    console.log('Download Complete:', `${downloadFilePath} (${date.dateType})`)
   }
-}
 
-/*
-  This function truncates the filename (retaining the file extension) to avoid ENAMETOOLONG errors with long filenames
-*/
-function truncatePath(pathString) {
-  const pathStringSplit = pathString.split(".");
-  var fileExtension = pathStringSplit[pathStringSplit.length - 1];
-  var fileExtensionLength = fileExtension.length + 1;
-  var truncatedPath = pathString.substring(0, 225 - fileExtensionLength) + "." + fileExtension;
-
-  return truncatedPath;
+  const check = await verifyDownload(localPath, tempSize)
+  if (!check.ok) {
+    console.warn(`WARNING: download not verified for ${url} (${localPath}): ${check.reason}`)
+    return null
+  }
+  return { url, localPath, size: tempSize }
 }
 
 /*
@@ -229,6 +250,103 @@ function validatePath(pathString) {
   }
 
   return newPath;
+}
+
+/*
+  Google Photos UI details used to move an item to the trash. They are not a stable API:
+  if Google changes them, trashing fails (items stay pending), it never deletes the wrong item.
+  - '#' opens the trash confirmation dialog (role=dialog) in the photo viewer.
+  - The confirm button is matched by its exact label (English and Italian UI) and only inside
+    that dialog: the viewer toolbar has a trash button with the same label behind the dialog.
+  - Any other dialog (e.g. Google's one-time "now you have 30 days to restore items" notice, or a
+    permanent deletion prompt) is never confirmed: it is closed with Escape and the attempt fails.
+*/
+const trashShortcut = '#'
+const trashButtonLabel = /^\s*(move to trash|sposta nel cestino)\s*$/i
+// how long to wait for the confirmation dialog and its button
+const trashDialogTimeout = 30000
+
+/*
+  Moves the item at the given (cleaned) Google Photos URL to the trash.
+  Resolves only when the trash is confirmed (dialog closed and viewer moved away from the item);
+  throws on any failure or timeout.
+*/
+const moveToTrash = async (page, url) => {
+  // downloadPhoto leaves Shift pressed: release it so it does not alter the key press or the click
+  await page.keyboard.up('Shift')
+
+  await page.goto(url)
+  if (clean(page.url()) !== url) {
+    throw new Error(`the item page was redirected to ${page.url()}`)
+  }
+  // give the viewer time to load before using its keyboard shortcut
+  await sleep(2000)
+
+  await page.keyboard.press(trashShortcut)
+  const dialog = page.getByRole('dialog')
+  try {
+    await dialog.first().waitFor({ state: 'visible', timeout: trashDialogTimeout })
+  } catch (error) {
+    throw new Error('the trash confirmation dialog did not open')
+  }
+
+  const confirmButton = dialog.getByRole('button', { name: trashButtonLabel })
+  try {
+    await confirmButton.waitFor({ state: 'visible', timeout: 5000 })
+  } catch (error) {
+    const text = (await dialog.first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim().slice(0, 200)
+    await page.keyboard.press('Escape')
+    throw new Error(`unexpected dialog instead of the trash confirmation, closed without confirming: "${text}"`)
+  }
+  await confirmButton.click({ timeout: trashDialogTimeout })
+
+  await confirmButton.waitFor({ state: 'hidden', timeout: timeoutValue })
+  await page.waitForURL((current) => clean(current.href) !== url, { timeout: timeoutValue })
+}
+
+/*
+  Moves every item in the pending-deletion registry (from this run and earlier ones) to the trash.
+  Each item is trashed only if its local copy still exists with the recorded size. Trashed items
+  are logged and removed from the registry; skipped or failed items stay pending for the next run.
+*/
+const runDeletionPhase = async (page) => {
+  const entries = await loadRegistry(pendingDeletionFile)
+  console.log('-------------------------------------')
+  console.log(`Moving ${entries.length} item(s) to the Google Photos trash...`)
+
+  let trashed = 0
+  let skipped = 0
+  let failed = 0
+  for (const entry of entries) {
+    const check = await verifyDownload(entry.localPath, entry.size)
+    if (!check.ok) {
+      console.warn(`WARNING: not moving ${entry.url} to trash, local copy ${entry.localPath}: ${check.reason}`)
+      skipped++
+      continue
+    }
+
+    try {
+      await moveToTrash(page, entry.url)
+    } catch (error) {
+      console.warn(`WARNING: could not move ${entry.url} to trash, will retry on the next run: ${error.message}`)
+      failed++
+      continue
+    }
+
+    // log first: a crash in between leaves the item logged and still pending, never trashed and unlogged
+    await appendDeletionLog(deletionLogFile, { url: entry.url, localPath: entry.localPath, size: entry.size })
+    await removePending(pendingDeletionFile, entry.url)
+    console.log('Moved to trash:', entry.url, `(${entry.localPath})`)
+    trashed++
+  }
+
+  console.log(`Deletion summary: ${trashed} moved to trash, ${skipped} skipped, ${failed} failed`)
+  if (skipped + failed > 0) {
+    console.log(`${skipped + failed} item(s) remain in ${pendingDeletionFile} and will be retried on the next run with --delete-after-download`)
+  }
+  if (trashed > 0) {
+    console.log('Before the next run, set .lastdone to the oldest photo still in the library')
+  }
 }
 
 /*
