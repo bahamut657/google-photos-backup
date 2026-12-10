@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { parseArgs, verifyDownload, buildFallbackPath, truncatePath, loadRegistry, upsertPending, removePending, appendDeletionLog, isTrashed } from '../deletion.js'
+import { assertStartNotTrashed, checkStartPhoto, cleanUrl, idsInMarkup, isGroupMenuText, parseArgs, verifyDownload, buildFallbackPath, truncatePath, loadRegistry, upsertPending, removePending, appendDeletionLog, isTrashed, splitByRecheck, photoIdFromLink, compareSelection, assertTileMatches, parseSelectionCount, isPhotoId } from '../deletion.js'
 
 let tmpDir
 before(() => { tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'deletion-test-')) })
@@ -174,5 +174,229 @@ describe('deletion log', () => {
     const file = writeFile('partial.log', JSON.stringify({ url: url('a') }) + '\n{"url":"https://pho')
     assert.equal(await isTrashed(file, url('a')), true)
     assert.equal(await isTrashed(file, url('b')), false)
+  })
+})
+
+describe('splitByRecheck', () => {
+  const entry = n => ({ url: `https://photos.google.com/photo/${n}`, localPath: `${n}.jpg`, size: 1 })
+  const urls = list => list.map(e => e.url)
+
+  it('puts every entry in toSelect when all pass', async () => {
+    const entries = [entry('a'), entry('b')]
+    const result = await splitByRecheck(entries, async () => true)
+    assert.deepEqual(urls(result.toSelect), urls(entries))
+    assert.deepEqual(result.skipped, [])
+  })
+
+  it('puts every entry in skipped when all fail', async () => {
+    const entries = [entry('a'), entry('b')]
+    const result = await splitByRecheck(entries, async () => false)
+    assert.deepEqual(result.toSelect, [])
+    assert.deepEqual(urls(result.skipped), urls(entries))
+  })
+
+  it('splits a mixed registry, keeping the order of each part', async () => {
+    const entries = [entry('a'), entry('b'), entry('c'), entry('d')]
+    const passing = new Set([entry('b').url, entry('d').url])
+    const result = await splitByRecheck(entries, async e => passing.has(e.url))
+    assert.deepEqual(urls(result.toSelect), [entry('b').url, entry('d').url])
+    assert.deepEqual(urls(result.skipped), [entry('a').url, entry('c').url])
+  })
+
+  it('returns two empty lists for an empty registry', async () => {
+    const result = await splitByRecheck([], async () => true)
+    assert.deepEqual(result, { toSelect: [], skipped: [] })
+  })
+})
+
+describe('photoIdFromLink', () => {
+  it('reads the id from a photo URL with or without /u/N/', () => {
+    assert.equal(photoIdFromLink('https://photos.google.com/photo/AbC123'), 'AbC123')
+    assert.equal(photoIdFromLink('https://photos.google.com/u/0/photo/AbC123'), 'AbC123')
+  })
+
+  it('ignores query strings and hashes', () => {
+    assert.equal(photoIdFromLink('https://photos.google.com/photo/AbC123?x=1#y'), 'AbC123')
+  })
+
+  it('returns null for links without a photo id', () => {
+    assert.equal(photoIdFromLink('https://photos.google.com/album/AbC123'), null)
+    assert.equal(photoIdFromLink('https://photos.google.com/photo/'), null)
+    assert.equal(photoIdFromLink(undefined), null)
+    assert.equal(photoIdFromLink(null), null)
+  })
+})
+
+describe('compareSelection', () => {
+  it('matches equal sets in any order', () => {
+    assert.deepEqual(compareSelection(['a', 'b', 'c'], ['c', 'a', 'b']), { result: 'match', toDeselect: [], toSelect: [] })
+  })
+
+  it('matches two empty sets', () => {
+    assert.deepEqual(compareSelection([], []), { result: 'match', toDeselect: [], toSelect: [] })
+  })
+
+  it('does not match equal counts with different ids', () => {
+    const result = compareSelection(['a', 'x'], ['a', 'b'])
+    assert.equal(result.result, 'mismatch')
+    assert.deepEqual(result.toDeselect, ['x'])
+    assert.deepEqual(result.toSelect, ['b'])
+  })
+
+  it('lists extra selected ids to deselect', () => {
+    const result = compareSelection(['a', 'b', 'x'], ['a', 'b'])
+    assert.equal(result.result, 'mismatch')
+    assert.deepEqual(result.toDeselect, ['x'])
+    assert.deepEqual(result.toSelect, [])
+  })
+
+  it('lists missing selected ids to select', () => {
+    const result = compareSelection(['a'], ['a', 'b', 'c'])
+    assert.equal(result.result, 'mismatch')
+    assert.deepEqual(result.toDeselect, [])
+    assert.deepEqual(result.toSelect, ['b', 'c'])
+  })
+
+  it('does not match when a selected tile id is unreadable', () => {
+    const result = compareSelection(['a', null], ['a'])
+    assert.equal(result.result, 'mismatch')
+    assert.deepEqual(result.toDeselect, [])
+    assert.deepEqual(result.toSelect, [])
+  })
+
+  it('does not match when the selection is not empty but the registry is', () => {
+    const result = compareSelection(['a'], [])
+    assert.equal(result.result, 'mismatch')
+    assert.deepEqual(result.toDeselect, ['a'])
+  })
+
+  it('matches an empty selection against an empty registry', () => {
+    assert.equal(compareSelection([], []).result, 'match')
+  })
+})
+
+describe('assertTileMatches', () => {
+  const registryUrl = 'https://photos.google.com/photo/AbC123'
+
+  it('returns the id when the tile is the registry item', () => {
+    assert.equal(assertTileMatches('https://photos.google.com/u/0/photo/AbC123', registryUrl), 'AbC123')
+  })
+
+  it('throws when the tile is a different photo', () => {
+    assert.throws(() => assertTileMatches('https://photos.google.com/photo/Zzz999', registryUrl), /does not match/)
+  })
+
+  it('throws when the tile link is malformed', () => {
+    assert.throws(() => assertTileMatches('https://photos.google.com/album/AbC123', registryUrl), /tile link has no photo id/)
+    assert.throws(() => assertTileMatches(null, registryUrl), /tile link has no photo id/)
+  })
+})
+
+describe('parseSelectionCount', () => {
+  it('reads the singular Italian count', () => {
+    assert.equal(parseSelectionCount('1 elemento selezionato'), 1)
+  })
+  it('reads the plural Italian count', () => {
+    assert.equal(parseSelectionCount('5 elementi selezionati'), 5)
+  })
+  it('reads the English count and returns 0 when the bar mentions no selection', () => {
+    assert.equal(parseSelectionCount('12 selected'), 12)
+    assert.equal(parseSelectionCount('Tieni premuto MAIUSC'), 0)
+    assert.equal(parseSelectionCount(undefined), 0)
+  })
+})
+
+describe('isPhotoId', () => {
+  it('accepts the ids of Google Photos items', () => {
+    assert.equal(isPhotoId('AF1QipOvkgxnlhgELDxcF0u2UNxw8whQdWs2E_TgQgUS'), true)
+    assert.equal(isPhotoId('AF1QipPRTOLdgOAxV3-_WNcwqS69uTqRfmMKaLlVoXDx'), true)
+  })
+  it('rejects empty, null and values that could break a CSS selector', () => {
+    assert.equal(isPhotoId(''), false)
+    assert.equal(isPhotoId(null), false)
+    assert.equal(isPhotoId(undefined), false)
+    assert.equal(isPhotoId('abc"], body'), false)
+    assert.equal(isPhotoId('abc/../x'), false)
+    assert.equal(isPhotoId('abc def'), false)
+  })
+})
+
+describe('parseSelectionCount unknown state', () => {
+  it('returns null when a selection is mentioned but not counted', () => {
+    assert.equal(parseSelectionCount('Selezionati: molti'), null)
+    assert.equal(parseSelectionCount('elementi selezionati'), null)
+  })
+  it('returns 0 when the bar mentions no selection, the normal empty state seen live', () => {
+    assert.equal(parseSelectionCount('Premi il punto interrogativo Menu principale Foto Cerca nelle foto Cancella'), 0)
+    assert.equal(parseSelectionCount(''), 0)
+  })
+})
+
+describe('parseSelectionCount empty bar', () => {
+  it('reads an explicit empty selection as 0', () => {
+    assert.equal(parseSelectionCount('Nessun elemento selezionato'), 0)
+    assert.equal(parseSelectionCount('No items selected'), 0)
+  })
+})
+
+describe('assertStartNotTrashed', () => {
+  const url = n => `https://photos.google.com/photo/${n}`
+  it('throws when the start photo is already in the deletion log', async () => {
+    const file = path.join(tmpDir, 'start-trashed.log')
+    await appendDeletionLog(file, { url: url('a'), localPath: './download/a.jpg', size: 1 })
+    await assert.rejects(assertStartNotTrashed(file, url('a')), /moved to the Google Photos trash/)
+  })
+  it('passes when the start photo is not in the log or the log is missing', async () => {
+    const file = path.join(tmpDir, 'start-clean.log')
+    await appendDeletionLog(file, { url: url('a'), localPath: './download/a.jpg', size: 1 })
+    await assert.doesNotReject(assertStartNotTrashed(file, url('z')))
+    await assert.doesNotReject(assertStartNotTrashed(path.join(tmpDir, 'none.log'), url('a')))
+  })
+})
+
+describe('idsInMarkup', () => {
+  it('finds a wanted id as a whole token in a tile', () => {
+    const found = idsInMarkup(['<div data-id="AF1QipABCDEF123"></div>'], ['AF1QipABCDEF123'])
+    assert.deepEqual([...found], ['AF1QipABCDEF123'])
+  })
+  it('does not match an id inside a longer string', () => {
+    const found = idsInMarkup(['<div data-x="AF1QipABCDEF1234567"></div>'], ['AF1QipABCDEF123'])
+    assert.equal(found.size, 0)
+  })
+  it('finds an id in a photo link href', () => {
+    const found = idsInMarkup(['<a href="https://photos.google.com/photo/AF1QipZZ"></a>'], ['AF1QipZZ'])
+    assert.equal(found.has('AF1QipZZ'), true)
+  })
+})
+
+describe('isGroupMenuText', () => {
+  it('recognises the burst or group menu in Italian and English', () => {
+    assert.equal(isGroupMenuText('Tutte le 16 foto  Solo foto corrente'), true)
+    assert.equal(isGroupMenuText('All 16 photos  Only this photo'), true)
+  })
+  it('does not take an ordinary page or the confirmation dialog for a group menu', () => {
+    assert.equal(isGroupMenuText('Sposta nel cestino? Annulla'), false)
+    assert.equal(isGroupMenuText('Menu principale Foto Cerca'), false)
+    assert.equal(isGroupMenuText(''), false)
+  })
+})
+
+describe('checkStartPhoto (getProgress)', () => {
+  const url = n => `https://photos.google.com/photo/${n}`
+  it('rejects an empty .lastdone', async () => {
+    await assert.rejects(checkStartPhoto(path.join(tmpDir, 'none.log'), ''), /Please add the starting link/)
+  })
+  it('rejects a start photo that is already in the deletion log, with the account index removed', async () => {
+    const file = path.join(tmpDir, 'progress-trashed.log')
+    await appendDeletionLog(file, { url: url('s'), localPath: './download/s.jpg', size: 1 })
+    await assert.rejects(checkStartPhoto(file, 'https://photos.google.com/u/0/photo/s\n'), /moved to the Google Photos trash/)
+  })
+  it('returns the text of .lastdone when the start photo is not trashed', async () => {
+    const file = path.join(tmpDir, 'progress-clean.log')
+    const text = url('kept') + '\n'
+    assert.equal(await checkStartPhoto(file, text), text)
+  })
+  it('removes the account index from a url', () => {
+    assert.equal(cleanUrl('https://photos.google.com/u/0/photo/x'), 'https://photos.google.com/photo/x')
   })
 })
