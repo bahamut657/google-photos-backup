@@ -63,6 +63,15 @@ Run without headless mode:
 node index.js --headless=false
 ```
 
+## Photo sequences (bursts and similar photos)
+
+Google Photos stacks bursts and similar photos: the grid shows only one of them. The tool opens every photo of such a sequence in the browser and downloads it, with or without `--delete-after-download`. The log shows `Sequence: photo 3 of 16`, and each file goes to `download/<year>/<month>/` according to its own date, like any other photo. When the sequence is done, the run goes on with the next item of the library.
+
+- At the end of a regular run a summary reports how many sequences were found, how many photos were downloaded from them and the URL of every incomplete one. If you know your library has sequences and the summary says 0, the Google Photos page may have changed.
+- `.lastdone` is updated only when a whole sequence has been visited. A run interrupted in the middle visits it again from the start, so some files are saved twice, with a `_1` suffix.
+- To recognize single photos reliably, the tool gives each item at least 1.5 seconds after opening it, so a very fast download is followed by a short pause.
+- **Sequences passed by earlier versions** have only one photo saved. To get the others, set `.lastdone` to a photo older than the sequence and run again. Everything after that point is downloaded again, and existing files are kept (new copies get a `_1` suffix).
+
 ## Removing downloaded items from Google Photos (optional)
 
 With the `--delete-after-download` switch, the tool moves every photo/video it has safely downloaded to the Google Photos **trash**, so you don't have to clean up the library by hand. Without the switch nothing is ever removed. The switch can be combined with `--headless=false`, in any order:
@@ -78,12 +87,17 @@ How it works:
 - **Pending registry.** Verified items are recorded in `.pending-deletion.json` as soon as they are downloaded. If this file becomes corrupt the tool stops instead of overwriting it; fix or remove it by hand.
 - **Deletion only at the end of a regular run.** Items are moved to the trash only after the download reaches the latest photo. If the run stops for any other reason (error, timeout, Ctrl+C), nothing is removed and the pending items stay in `.pending-deletion.json`.
 - **Re-check before trashing.** Right before moving an item to the trash, the tool checks again that its local file still exists with the recorded size. If it doesn't, the item is skipped and stays pending.
-- **One grid selection.** The items that pass the re-check are selected together in the Google Photos grid (a range from the first to the last registry item, corrected by photo id) and moved to the trash with a single action and confirmation. The trash action runs only when the selected photo ids are exactly the registry ids; photos between them are never trashed. If the selection cannot be verified by photo id, the tool selects each item on its own and checks it the same way; if that also cannot be verified, each item is moved to the trash one at a time, as before. Photos that belong to a burst or group are the exception: the one-at-a-time path cannot trash them (the trash key opens a menu for the group, not the confirmation), so they stay in `.pending-deletion.json` and are reported as failed. Whether the grid selection trashes them has not been checked live.
+- **Sequences are all or nothing.** A sequence is recorded as one entry and goes to the trash only when every one of its photos has a verified local copy. If one is missing, the whole sequence stays on Google Photos; before trashing anything, the next runs with the switch try once to download the missing photos. A local file of the sequence that you have deleted or changed blocks the whole sequence.
+- **Sequences are trashed one at a time.** After the single items, each sequence is opened in the viewer and trashed with the "all N photos" item of its menu, only if the photos shown are exactly the verified ones and N is their number. That menu item trashes at once, without a confirmation dialog. "Only this photo" is never chosen. If the outcome is unclear, the sequence counts as trashed only when all its photos are found in the trash.
+- **One grid selection.** The single items that pass the re-check are selected together in the Google Photos grid (a range from the first to the last one, corrected by photo id) and moved to the trash with a single action and confirmation. The trash action runs only when the selected photo ids are exactly the ids of those items; photos between them are never trashed. If the selection cannot be verified by photo id, the tool selects each item on its own and checks it the same way; if that also cannot be verified, each item is moved to the trash one at a time.
+- **Sequences stay out of the selection.** A grid tile marked as a sequence is never part of it. An item recorded as a single photo whose tile is a sequence (for example a cover saved by an earlier version) is not trashed and stays pending: download the whole sequence as described in [Photo sequences](#photo-sequences-bursts-and-similar-photos). If a sequence known to the tool shows no mark in the grid, the marks are not trusted and no grid selection is trashed.
 - **Trash only.** Items are moved to the trash, never permanently deleted, and the trash is never emptied. Google keeps them there for its trash retention period.
 - **Retries.** Items that could not be moved to the trash (for example because the Google Photos page changed) stay in `.pending-deletion.json` and are retried by the next regular run that uses the switch. If you have already removed such an item by hand, delete its entry from `.pending-deletion.json` to stop the warnings.
-- **Deletion log.** Every trashed item is appended to `deleted.log` (one JSON object per line: Google Photos URL, local path, size, deletion time). The tool never removes entries from it.
+- **Deletion log.** Every trashed photo is appended to `deleted.log` (one JSON object per line: Google Photos URL, local path, size, deletion time and, for a photo of a sequence, the URL of the sequence). The tool never removes entries from it.
 
 A summary (moved to trash / skipped / failed) is printed at the end of the run.
+
+One risk remains: if the Google Photos page stopped showing sequences both in the viewer and in the grid, and the registry held no sequence that reveals it, a cover could be trashed with the rest of its sequence. The photos can be restored from the trash. Check the number of sequences in the summary: an unexpected 0 is the warning sign. Before going back to an earlier version of the tool, remove the entries that have a `sequence` field from `.pending-deletion.json`.
 
 ### After a run that removed items
 
@@ -93,7 +107,7 @@ The last downloaded photo, saved in `.lastdone`, has been moved to the trash too
 
 Open the Google Photos **Trash** (https://photos.google.com/trash), select the items and choose **Restore**. Use the URLs and file names in `deleted.log` to find what the tool removed.
 
-The trash step depends on the Google Photos web interface (the `#` shortcut and the "Move to trash" / "Sposta nel cestino" button in the confirmation dialog), which may change. When it does, trashing fails and items stay pending; nothing else is removed.
+The trash step depends on the Google Photos web interface (the `#` shortcut, the sequence marks and menu (verified with the Italian interface only) and the "Move to trash" / "Sposta nel cestino" button in the confirmation dialog), which may change. When it does, trashing fails and items stay pending; nothing else is removed.
 
 If Google shows a different dialog instead of the confirmation (for example the one-time notice about the trash retention period changing to 30 days), the tool closes it without confirming and reports the item as failed. Open any photo in Google Photos, press `#`, accept the notice, then cancel the confirmation that follows; the next run will work normally.
 
