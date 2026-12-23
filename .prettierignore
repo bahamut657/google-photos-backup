@@ -1,0 +1,6 @@
+openspec/
+download/
+session/
+package-lock.json
+.claude/
+README.md

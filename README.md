@@ -24,15 +24,20 @@ git clone https://github.com/vikas5914/google-photos-backup
 ```
 
 ### Install dependencies:
+
+Node.js 22 or later is required. The tool is written in TypeScript and runs with [tsx](https://tsx.is/), so there is no build step.
+
 ```bash
 npm install
-npx playwright install --with-deps chrome
+npx playwright install --with-deps chromium
 ```
+
+Playwright is pinned to version 1.35.1 (`playwright` and `playwright-core`): with newer versions Google refuses the login ("this browser may not be secure"). Do not upgrade it until the login works with a newer Chromium.
 
 ### Setup login session:
 
 ```bash
-node setup.js
+npm run setup
 ```
 
 This will open a Chrome browser and ask you to log in to your Google Photos account. After logging in, either press ctrl+c or close the browser. This will save your login session in the `session` folder.
@@ -54,13 +59,13 @@ echo -e "$URL" > .lastdone
 ### Run the project:
 
 ```bash
-node index.js
+npm start
 ```
 
-Run without headless mode:
+Options go after `--`. Run without headless mode:
 
 ```bash
-node index.js --headless=false
+npm start -- --headless=false
 ```
 
 ## Photo sequences (bursts and similar photos)
@@ -77,8 +82,8 @@ Google Photos stacks bursts and similar photos: the grid shows only one of them.
 With the `--delete-after-download` switch, the tool moves every photo/video it has safely downloaded to the Google Photos **trash**, so you don't have to clean up the library by hand. Without the switch nothing is ever removed. The switch can be combined with `--headless=false`, in any order:
 
 ```bash
-node index.js --delete-after-download
-node index.js --delete-after-download --headless=false
+npm start -- --delete-after-download
+npm start -- --delete-after-download --headless=false
 ```
 
 How it works:
@@ -90,7 +95,7 @@ How it works:
 - **Sequences are all or nothing.** A sequence is recorded as one entry and goes to the trash only when every one of its photos has a verified local copy. If one is missing, the whole sequence stays on Google Photos; before trashing anything, the next runs with the switch try once to download the missing photos. A local file of the sequence that you have deleted or changed blocks the whole sequence.
 - **Sequences are trashed one at a time.** After the single items, each sequence is opened in the viewer and trashed with the "all N photos" item of its menu, only if the photos shown are exactly the verified ones and N is their number. That menu item trashes at once, without a confirmation dialog. "Only this photo" is never chosen. If the outcome is unclear, the sequence counts as trashed only when all its photos are found in the trash.
 - **One grid selection.** The single items that pass the re-check are selected together in the Google Photos grid (a range from the first to the last one, corrected by photo id) and moved to the trash with a single action and confirmation. The trash action runs only when the selected photo ids are exactly the ids of those items; photos between them are never trashed. If the selection cannot be verified by photo id, the tool selects each item on its own and checks it the same way; if that also cannot be verified, each item is moved to the trash one at a time.
-- **Sequences stay out of the selection.** A grid tile marked as a sequence is never part of it. An item recorded as a single photo whose tile is a sequence (for example a cover saved by an earlier version) is not trashed and stays pending: download the whole sequence as described in [Photo sequences](#photo-sequences-bursts-and-similar-photos). If a sequence known to the tool shows no mark in the grid, the marks are not trusted and no grid selection is trashed.
+- **Sequences stay out of the selection.** A grid tile marked as a sequence is never part of it. Videos and animations are not sequences, even though Google Photos gives their tiles the same visual class: a sequence is recognized by the "N foto in sequenza" label of its tile. An item recorded as a single photo whose tile is a sequence (for example a cover saved by an earlier version) is not trashed and stays pending: download the whole sequence as described in [Photo sequences](#photo-sequences-bursts-and-similar-photos). If a sequence known to the tool shows no mark in the grid, the marks are not trusted and no grid selection is trashed.
 - **Trash only.** Items are moved to the trash, never permanently deleted, and the trash is never emptied. Google keeps them there for its trash retention period.
 - **Retries.** Items that could not be moved to the trash (for example because the Google Photos page changed) stay in `.pending-deletion.json` and are retried by the next regular run that uses the switch. If you have already removed such an item by hand, delete its entry from `.pending-deletion.json` to stop the warnings.
 - **Deletion log.** Every trashed photo is appended to `deleted.log` (one JSON object per line: Google Photos URL, local path, size, deletion time and, for a photo of a sequence, the URL of the sequence). The tool never removes entries from it.
@@ -125,11 +130,16 @@ Each file is saved in `download/<year>/<month>/` (e.g. `download/2023/4/`). The 
 
 EXIF dates that are zeroed (`0000:00:00`), set to a default (1970-01-01, 1904-01-01) or in the future are ignored. Dates from the file name must be real calendar dates, from 1990 onwards and not in the future. The source used is shown in the log, e.g. `Download Complete: 2023/4/IMG-20230415-WA0001.jpg (Filename)`.
 
-## Tests
+## Development
 
 ```bash
-npm test
+npm test             # automated tests (node:test, run with tsx), no browser needed
+npm run typecheck    # TypeScript type check (tsc --noEmit)
+npm run lint         # ESLint with typescript-eslint
+npm run format       # Prettier (npm run format:check only checks)
 ```
+
+The source is in `src/` (`index.ts` is the entry point, `setup.ts` the login) and the tests in `test/`. The existing state files (`session/`, `.lastdone`, `.pending-deletion.json`, `deleted.log`, `download/`) are used as they are: no migration is needed when updating from the JavaScript version.
 
 ## Bugs
 

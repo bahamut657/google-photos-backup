@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { dateFromFilename, isValidExifDate } from '../mediaDate.js'
+import { dateFromFilename, isValidExifDate } from '../src/mediaDate.ts'
 
 const NOW = new Date(2024, 5, 15) // June 2024
 

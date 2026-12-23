@@ -3,13 +3,51 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { assertStartNotTrashed, checkStartPhoto, cleanUrl, idsInMarkup, isGroupMenuText, parseArgs, verifyDownload, buildFallbackPath, truncatePath, loadRegistry, upsertPending, removePending, appendDeletionLog, isTrashed, splitByRecheck, photoIdFromLink, compareSelection, assertTileMatches, parseSelectionCount, isPhotoId, buildSequenceEntry, missingSequenceIds, entryIds, recheckSequence, parseGroupCount, checkSequenceTrash, applySequenceMarks, parseThumbnails, grownSequenceEntry, planCompletion, completedSequenceEntry, isStripOf } from '../deletion.js'
+import {
+  isSequenceTile,
+  assertStartNotTrashed,
+  checkStartPhoto,
+  cleanUrl,
+  idsInMarkup,
+  isGroupMenuText,
+  parseArgs,
+  verifyDownload,
+  buildFallbackPath,
+  truncatePath,
+  loadRegistry,
+  upsertPending,
+  removePending,
+  appendDeletionLog,
+  isTrashed,
+  splitByRecheck,
+  photoIdFromLink,
+  compareSelection,
+  assertTileMatches,
+  parseSelectionCount,
+  isPhotoId,
+  buildSequenceEntry,
+  missingSequenceIds,
+  entryIds,
+  recheckSequence,
+  parseGroupCount,
+  checkSequenceTrash,
+  applySequenceMarks,
+  parseThumbnails,
+  grownSequenceEntry,
+  planCompletion,
+  completedSequenceEntry,
+  isStripOf
+} from '../src/deletion.ts'
 
-let tmpDir
-before(() => { tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'deletion-test-')) })
-after(() => { fs.rmSync(tmpDir, { recursive: true, force: true }) })
+let tmpDir: string
+before(() => {
+  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'deletion-test-'))
+})
+after(() => {
+  fs.rmSync(tmpDir, { recursive: true, force: true })
+})
 
-const writeFile = (name, content) => {
+const writeFile = (name: string, content: string) => {
   const file = path.join(tmpDir, name)
   fs.writeFileSync(file, content)
   return file
@@ -100,7 +138,11 @@ describe('truncatePath', () => {
 })
 
 describe('pending-deletion registry', () => {
-  const entry = (n, size = 10) => ({ url: `https://photos.google.com/photo/${n}`, localPath: `./download/2023/4/${n}.jpg`, size })
+  const entry = (n: string, size = 10) => ({
+    url: `https://photos.google.com/photo/${n}`,
+    localPath: `./download/2023/4/${n}.jpg`,
+    size
+  })
 
   it('starts empty when the file is missing', async () => {
     assert.deepEqual(await loadRegistry(path.join(tmpDir, 'none.json')), [])
@@ -112,8 +154,8 @@ describe('pending-deletion registry', () => {
     await upsertPending(file, entry('a', 20))
     const entries = await loadRegistry(file)
     assert.equal(entries.length, 1)
-    assert.equal(entries[0].size, 20)
-    assert.ok(entries[0].downloadedAt)
+    assert.equal(entries[0]?.size, 20)
+    assert.ok(entries[0]?.downloadedAt)
   })
 
   it('removes an entry by url', async () => {
@@ -121,16 +163,25 @@ describe('pending-deletion registry', () => {
     await upsertPending(file, entry('a'))
     await upsertPending(file, entry('b'))
     await removePending(file, entry('a').url)
-    assert.deepEqual((await loadRegistry(file)).map(e => e.url), [entry('b').url])
+    assert.deepEqual(
+      (await loadRegistry(file)).map(e => e.url),
+      [entry('b').url]
+    )
   })
 
   it('persists entries across reloads and leaves no temp file', async () => {
     const file = path.join(tmpDir, 'persist.json')
     await upsertPending(file, entry('a'))
     await upsertPending(file, entry('b'))
-    const reloaded = JSON.parse(fs.readFileSync(file, 'utf-8'))
-    assert.deepEqual(reloaded.map(e => e.url), [entry('a').url, entry('b').url])
-    assert.deepEqual(fs.readdirSync(tmpDir).filter(f => f.startsWith('persist.json.')), [])
+    const reloaded = JSON.parse(fs.readFileSync(file, 'utf-8')) as { url: string }[]
+    assert.deepEqual(
+      reloaded.map(e => e.url),
+      [entry('a').url, entry('b').url]
+    )
+    assert.deepEqual(
+      fs.readdirSync(tmpDir).filter(f => f.startsWith('persist.json.')),
+      []
+    )
   })
 
   it('throws on a corrupt file and does not overwrite it', async () => {
@@ -147,15 +198,25 @@ describe('pending-deletion registry', () => {
 })
 
 describe('deletion log', () => {
-  const url = n => `https://photos.google.com/photo/${n}`
+  const url = (n: string) => `https://photos.google.com/photo/${n}`
 
   it('appends one JSON line per entry with a timestamp', async () => {
     const file = path.join(tmpDir, 'append.log')
     await appendDeletionLog(file, { url: url('a'), localPath: './download/a.jpg', size: 1 })
     await appendDeletionLog(file, { url: url('b'), localPath: './download/b.jpg', size: 2 })
-    const lines = fs.readFileSync(file, 'utf-8').trim().split('\n').map(l => JSON.parse(l))
-    assert.deepEqual(lines.map(l => l.url), [url('a'), url('b')])
-    assert.deepEqual(lines.map(l => l.size), [1, 2])
+    const lines = fs
+      .readFileSync(file, 'utf-8')
+      .trim()
+      .split('\n')
+      .map(l => JSON.parse(l) as { url: string; size: number; deletedAt: string })
+    assert.deepEqual(
+      lines.map(l => l.url),
+      [url('a'), url('b')]
+    )
+    assert.deepEqual(
+      lines.map(l => l.size),
+      [1, 2]
+    )
     assert.ok(lines.every(l => !Number.isNaN(Date.parse(l.deletedAt))))
   })
 
@@ -178,19 +239,19 @@ describe('deletion log', () => {
 })
 
 describe('splitByRecheck', () => {
-  const entry = n => ({ url: `https://photos.google.com/photo/${n}`, localPath: `${n}.jpg`, size: 1 })
-  const urls = list => list.map(e => e.url)
+  const entry = (n: string) => ({ url: `https://photos.google.com/photo/${n}`, localPath: `${n}.jpg`, size: 1 })
+  const urls = (list: { url: string }[]) => list.map(e => e.url)
 
   it('puts every entry in toSelect when all pass', async () => {
     const entries = [entry('a'), entry('b')]
-    const result = await splitByRecheck(entries, async () => true)
+    const result = await splitByRecheck(entries, () => true)
     assert.deepEqual(urls(result.toSelect), urls(entries))
     assert.deepEqual(result.skipped, [])
   })
 
   it('puts every entry in skipped when all fail', async () => {
     const entries = [entry('a'), entry('b')]
-    const result = await splitByRecheck(entries, async () => false)
+    const result = await splitByRecheck(entries, () => false)
     assert.deepEqual(result.toSelect, [])
     assert.deepEqual(urls(result.skipped), urls(entries))
   })
@@ -198,13 +259,13 @@ describe('splitByRecheck', () => {
   it('splits a mixed registry, keeping the order of each part', async () => {
     const entries = [entry('a'), entry('b'), entry('c'), entry('d')]
     const passing = new Set([entry('b').url, entry('d').url])
-    const result = await splitByRecheck(entries, async e => passing.has(e.url))
+    const result = await splitByRecheck(entries, e => passing.has(e.url))
     assert.deepEqual(urls(result.toSelect), [entry('b').url, entry('d').url])
     assert.deepEqual(urls(result.skipped), [entry('a').url, entry('c').url])
   })
 
   it('returns two empty lists for an empty registry', async () => {
-    const result = await splitByRecheck([], async () => true)
+    const result = await splitByRecheck([], () => true)
     assert.deepEqual(result, { toSelect: [], skipped: [] })
   })
 })
@@ -229,7 +290,11 @@ describe('photoIdFromLink', () => {
 
 describe('compareSelection', () => {
   it('matches equal sets in any order', () => {
-    assert.deepEqual(compareSelection(['a', 'b', 'c'], ['c', 'a', 'b']), { result: 'match', toDeselect: [], toSelect: [] })
+    assert.deepEqual(compareSelection(['a', 'b', 'c'], ['c', 'a', 'b']), {
+      result: 'match',
+      toDeselect: [],
+      toSelect: []
+    })
   })
 
   it('matches two empty sets', () => {
@@ -287,7 +352,10 @@ describe('assertTileMatches', () => {
   })
 
   it('throws when the tile link is malformed', () => {
-    assert.throws(() => assertTileMatches('https://photos.google.com/album/AbC123', registryUrl), /tile link has no photo id/)
+    assert.throws(
+      () => assertTileMatches('https://photos.google.com/album/AbC123', registryUrl),
+      /tile link has no photo id/
+    )
     assert.throws(() => assertTileMatches(null, registryUrl), /tile link has no photo id/)
   })
 })
@@ -340,7 +408,7 @@ describe('parseSelectionCount empty bar', () => {
 })
 
 describe('assertStartNotTrashed', () => {
-  const url = n => `https://photos.google.com/photo/${n}`
+  const url = (n: string) => `https://photos.google.com/photo/${n}`
   it('throws when the start photo is already in the deletion log', async () => {
     const file = path.join(tmpDir, 'start-trashed.log')
     await appendDeletionLog(file, { url: url('a'), localPath: './download/a.jpg', size: 1 })
@@ -382,14 +450,17 @@ describe('isGroupMenuText', () => {
 })
 
 describe('checkStartPhoto (getProgress)', () => {
-  const url = n => `https://photos.google.com/photo/${n}`
+  const url = (n: string) => `https://photos.google.com/photo/${n}`
   it('rejects an empty .lastdone', async () => {
     await assert.rejects(checkStartPhoto(path.join(tmpDir, 'none.log'), ''), /Please add the starting link/)
   })
   it('rejects a start photo that is already in the deletion log, with the account index removed', async () => {
     const file = path.join(tmpDir, 'progress-trashed.log')
     await appendDeletionLog(file, { url: url('s'), localPath: './download/s.jpg', size: 1 })
-    await assert.rejects(checkStartPhoto(file, 'https://photos.google.com/u/0/photo/s\n'), /moved to the Google Photos trash/)
+    await assert.rejects(
+      checkStartPhoto(file, 'https://photos.google.com/u/0/photo/s\n'),
+      /moved to the Google Photos trash/
+    )
   })
   it('returns the text of .lastdone when the start photo is not trashed', async () => {
     const file = path.join(tmpDir, 'progress-clean.log')
@@ -401,8 +472,8 @@ describe('checkStartPhoto (getProgress)', () => {
   })
 })
 
-const link = id => `https://photos.google.com/photo/${id}`
-const photo = (id, extra = {}) => ({ url: link(id), localPath: `./download/${id}.jpg`, size: 1, ...extra })
+const link = (id: string) => `https://photos.google.com/photo/${id}`
+const photo = (id: string, extra = {}) => ({ url: link(id), localPath: `./download/${id}.jpg`, size: 1, ...extra })
 
 describe('buildSequenceEntry', () => {
   it('marks a sequence with every photo verified as complete', () => {
@@ -428,8 +499,9 @@ describe('buildSequenceEntry', () => {
 })
 
 describe('upsertPending with sequences', () => {
-  const sequence = (url, ids) => buildSequenceEntry({ url: link(url), total: ids.length, photos: ids.map(id => photo(id)) })
-  const urls = async file => (await loadRegistry(file)).map(e => e.url)
+  const sequence = (url: string, ids: string[]) =>
+    buildSequenceEntry({ url: link(url), total: ids.length, photos: ids.map(id => photo(id)) })
+  const urls = async (file: string) => (await loadRegistry(file)).map(e => e.url)
 
   it('replaces an old cover entry with the sequence entry', async () => {
     const file = path.join(tmpDir, 'seq-cover.json')
@@ -437,7 +509,7 @@ describe('upsertPending with sequences', () => {
     await upsertPending(file, photo('other'))
     await upsertPending(file, sequence('cover', ['cover', 'b']))
     assert.deepEqual(await urls(file), [link('other'), link('cover')])
-    assert.ok((await loadRegistry(file))[1].sequence)
+    assert.ok((await loadRegistry(file))[1]?.sequence)
   })
   it('replaces a sequence downloaded again from another of its photos', async () => {
     const file = path.join(tmpDir, 'seq-again.json')
@@ -452,18 +524,18 @@ describe('upsertPending with sequences', () => {
     const entries = await loadRegistry(file)
     assert.deepEqual(entries[0], old[0])
     assert.equal(entries.length, 2)
-    assert.deepEqual(entryIds(entries[0]), ['x'])
+    assert.deepEqual(entryIds(entries[0]!), ['x'])
   })
 })
 
 describe('recheckSequence', () => {
-  const entryOf = (name, contents) => {
+  const entryOf = (name: string, contents: (string | null)[]) => {
     const photos = contents.map((content, i) => {
       const localPath = path.join(tmpDir, `${name}-${i}.jpg`)
       if (content !== null) fs.writeFileSync(localPath, content)
       return { url: link(`${name}${i}`), localPath, size: 3 }
     })
-    return buildSequenceEntry({ url: photos[0].url, total: photos.length, photos })
+    return buildSequenceEntry({ url: photos[0]!.url, total: photos.length, photos })
   }
   it('passes when every file is there with its size', async () => {
     assert.deepEqual(await recheckSequence(entryOf('ok', ['abc', 'abc'])), { ok: true, failures: [] })
@@ -471,12 +543,15 @@ describe('recheckSequence', () => {
   it('fails the whole sequence when one file is missing', async () => {
     const result = await recheckSequence(entryOf('gone', ['abc', null]))
     assert.equal(result.ok, false)
-    assert.deepEqual(result.failures.map(f => f.url), [link('gone1')])
+    assert.deepEqual(
+      result.failures.map(f => f.url),
+      [link('gone1')]
+    )
   })
   it('fails when one file has another size', async () => {
     const result = await recheckSequence(entryOf('size', ['abc', 'abcd']))
     assert.equal(result.ok, false)
-    assert.match(result.failures[0].reason, /size 4 differs/)
+    assert.match(result.failures[0]?.reason as string, /size 4 differs/)
   })
   it('does not pass an incomplete entry whose files are all there', async () => {
     const entry = entryOf('partial', ['abc'])
@@ -540,14 +615,21 @@ describe('applySequenceMarks', () => {
 })
 
 describe('parseThumbnails', () => {
-  const id = n => `AF1QipAAAAAAAAAAAAAAAAAAAA${n}`
-  const thumb = (label, n) => ({ label, jslog: `6959; 8:${id(n)}; track:click` })
+  const id = (n: number) => `AF1QipAAAAAAAAAAAAAAAAAAAA${n}`
+  const thumb = (label: string, n: number) => ({ label, jslog: `6959; 8:${id(n)}; track:click` })
   it('reads the burst and the similar-photo labels, in position order', () => {
-    assert.deepEqual(parseThumbnails([
-      thumb('Miniatura serie di foto a raffica (2/2 totali)', 2),
-      thumb('Miniatura serie di foto a raffica (1/2 totali) - Foto principale', 1)
-    ]), { total: 2, ids: [id(1), id(2)], cover: id(1) })
-    assert.deepEqual(parseThumbnails([thumb('Miniatura della serie di foto simili (2/6in totale)', 2)]), { total: 6, ids: [id(2)], cover: null })
+    assert.deepEqual(
+      parseThumbnails([
+        thumb('Miniatura serie di foto a raffica (2/2 totali)', 2),
+        thumb('Miniatura serie di foto a raffica (1/2 totali) - Foto principale', 1)
+      ]),
+      { total: 2, ids: [id(1), id(2)], cover: id(1) }
+    )
+    assert.deepEqual(parseThumbnails([thumb('Miniatura della serie di foto simili (2/6in totale)', 2)]), {
+      total: 6,
+      ids: [id(2)],
+      cover: null
+    })
   })
   it('takes the cover from its label, not from the position', () => {
     const strip = parseThumbnails([
@@ -555,16 +637,20 @@ describe('parseThumbnails', () => {
       thumb('Miniatura della serie di foto simili (2/3 in totale) - foto di copertina', 2),
       thumb('Miniatura della serie di foto simili (3/3in totale)', 3)
     ])
-    assert.equal(strip.cover, id(2))
-    assert.deepEqual(strip.ids, [id(1), id(2), id(3)])
-    assert.equal(parseThumbnails([thumb('(1/2', 1), thumb('(2/2', 2)]).cover, null)
+    assert.equal(strip?.cover, id(2))
+    assert.deepEqual(strip?.ids, [id(1), id(2), id(3)])
+    assert.equal(parseThumbnails([thumb('(1/2', 1), thumb('(2/2', 2)])?.cover, null)
   })
   it('returns null without thumbnails', () => {
     assert.equal(parseThumbnails([{ label: 'Condividi', jslog: null }]), null)
   })
   it('keeps the total when an id cannot be read, and drops it when the labels disagree', () => {
-    assert.deepEqual(parseThumbnails([{ label: '(1/2', jslog: '' }, thumb('(2/2', 2)]), { total: 2, ids: [id(2)], cover: null })
-    assert.equal(parseThumbnails([thumb('(1/2', 1), thumb('(2/3', 2)]).total, null)
+    assert.deepEqual(parseThumbnails([{ label: '(1/2', jslog: '' }, thumb('(2/2', 2)]), {
+      total: 2,
+      ids: [id(2)],
+      cover: null
+    })
+    assert.equal(parseThumbnails([thumb('(1/2', 1), thumb('(2/3', 2)])?.total, null)
   })
 })
 
@@ -572,11 +658,11 @@ describe('grownSequenceEntry', () => {
   const entry = buildSequenceEntry({ url: link('a'), total: 3, photos: [photo('a'), photo('b'), photo('c')] })
   it('is incomplete when a photo was added and another removed, keeping the verified ones', () => {
     const grown = grownSequenceEntry(entry, ['d'], 3)
-    assert.equal(grown.sequence.complete, false)
-    assert.deepEqual(grown.sequence.photos, entry.sequence.photos)
+    assert.equal(grown?.sequence.complete, false)
+    assert.deepEqual(grown?.sequence.photos, entry.sequence.photos)
   })
   it('is incomplete when the total grew but the new id cannot be read', () => {
-    assert.equal(grownSequenceEntry(entry, [], 4).sequence.complete, false)
+    assert.equal(grownSequenceEntry(entry, [], 4)?.sequence.complete, false)
   })
   it('returns null when nothing was added', () => {
     assert.equal(grownSequenceEntry(entry, [], 3), null)
@@ -618,5 +704,30 @@ describe('isStripOf', () => {
     assert.equal(isStripOf({ total: 2, ids: ['b', 'c'] }, 'a'), false)
     assert.equal(isStripOf({ total: 2, ids: ['a', 'c'] }, 'a'), true)
     assert.equal(isStripOf(null, 'a'), false)
+  })
+})
+
+describe('isSequenceTile', () => {
+  it('marks a tile by its sequence label', () => {
+    assert.equal(
+      isSequenceTile(false, 'Serie di foto simili - Verticale - 12 dic 2026, 18:16:59 - 13 foto in sequenza'),
+      true
+    )
+    assert.equal(
+      isSequenceTile(true, 'Serie di foto a raffica - Verticale - 20 dic 2026, 00:23:11 - 4 foto in sequenza'),
+      true
+    )
+    assert.equal(isSequenceTile(false, 'Burst - 3 photos in a sequence'), true)
+  })
+  it('does not mark a video or an animation that shares the class', () => {
+    assert.equal(isSequenceTile(true, 'Video - Verticale - 18 dic 2026, 19:28:33'), false)
+    assert.equal(isSequenceTile(true, 'Video - Orizzontale - 15 dic 2026, 20:30:14'), false)
+    assert.equal(isSequenceTile(true, 'Animazione - Foto - Verticale - 12 dic 2026, 18:17:11'), false)
+    assert.equal(isSequenceTile(true, 'Animation - Photo - Portrait'), false)
+  })
+  it('keeps the class as a sign for an unknown label, and does not mark a plain photo', () => {
+    assert.equal(isSequenceTile(true, 'Some unknown label'), true)
+    assert.equal(isSequenceTile(true, null), true)
+    assert.equal(isSequenceTile(false, 'Foto - Orizzontale - 20 dic 2026, 09:22:26'), false)
   })
 })
