@@ -6,3 +6,4 @@ test.js
 .pending-deletion.json.*.tmp
 deleted.log
 session
+.env

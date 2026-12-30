@@ -1,0 +1,29 @@
+# The LAN server behind a reverse proxy that takes care of HTTPS. Settings in .env (see .env.example).
+services:
+  app:
+    build: .
+    image: google-photos-backup
+    # reaps the processes left by the browsers
+    init: true
+    restart: unless-stopped
+    # time to interrupt the runs and close their browsers
+    stop_grace_period: 40s
+    # the files of the data folder belong to this user of the host
+    user: '${PUID:?set PUID in .env}:${PGID:?set PGID in .env}'
+    # fixed: Chromium ties the lock of a session to the host name
+    hostname: google-photos-backup
+    environment:
+      PUBLIC_URL: ${PUBLIC_URL:-}
+      MAX_CONCURRENT_RUNS: ${MAX_CONCURRENT_RUNS:-2}
+      TZ: ${TZ:-Europe/Rome}
+      HOME: /tmp
+    volumes:
+      - type: bind
+        source: ${DATA_DIR:?set DATA_DIR in .env}
+        target: /data
+        bind:
+          # a missing folder is an error: Docker would create it as root
+          create_host_path: false
+    ports:
+      # only this machine: other devices go through the reverse proxy
+      - '${BIND_ADDRESS:-127.0.0.1}:${PORT:-8080}:8080'

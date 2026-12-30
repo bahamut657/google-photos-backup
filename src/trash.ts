@@ -37,6 +37,7 @@ import {
 } from './grid.ts'
 import { downloadSequencePhotos, waitForStrip } from './viewer.ts'
 import type { Block, DeletionPaths, RegistryEntry, SequenceEntry } from './types.ts'
+import type { DeletionCounts } from './events.ts'
 
 /*
   Google Photos UI details used to move an item to the trash. They are not a stable API:
@@ -361,7 +362,7 @@ const trashSequence = async (page: Page, entry: SequenceEntry, pendingDeletionFi
 export const runDeletionPhase = async (
   page: Page,
   { pendingDeletionFile, deletionLogFile }: DeletionPaths
-): Promise<void> => {
+): Promise<DeletionCounts> => {
   console.log('-------------------------------------')
   await completeSequences(page, pendingDeletionFile)
 
@@ -470,4 +471,5 @@ export const runDeletionPhase = async (
   if (trashed > 0) {
     console.log('Before the next run, set .lastdone to the oldest photo still in the library')
   }
+  return { trashed, skipped, failed }
 }

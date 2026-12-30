@@ -12,6 +12,14 @@ export default tseslint.config(
     }
   },
   {
+    // the page runs in the browser, as plain JavaScript without types
+    files: ['src/server/public/**/*.js'],
+    extends: [tseslint.configs.disableTypeChecked],
+    languageOptions: {
+      globals: { document: 'readonly', window: 'readonly', fetch: 'readonly', setTimeout: 'readonly' }
+    }
+  },
+  {
     // node:test's describe/it/before/after return promises that the test runner awaits itself
     files: ['test/**/*.ts'],
     rules: { '@typescript-eslint/no-floating-promises': 'off' }

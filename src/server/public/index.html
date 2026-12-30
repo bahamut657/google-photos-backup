@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="it">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Backup di Google Foto</title>
+    <link rel="stylesheet" href="style.css" />
+    <script src="app.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <h1>Backup di Google Foto</h1>
+      <div id="who" hidden>
+        <span id="who-name"></span>
+        <button type="button" id="logout" class="secondary">Esci</button>
+      </div>
+    </header>
+
+    <p id="message" role="alert" hidden></p>
+
+    <main>
+      <section id="login-view" class="card" hidden>
+        <h2>Accedi</h2>
+        <form id="login-form">
+          <label
+            >Profilo
+            <select id="login-name" required></select
+          ></label>
+          <label>Password <input id="login-password" type="password" autocomplete="current-password" required /></label>
+          <button type="submit">Entra</button>
+        </form>
+        <p id="no-profiles" hidden>Non ci sono ancora profili: li crea l’amministratore sul server.</p>
+      </section>
+
+      <div id="profile-view" hidden>
+        <section class="card">
+          <h2>Google Foto</h2>
+          <p id="google-state"></p>
+          <button type="button" id="link">Collega Google Foto</button>
+        </section>
+
+        <section class="card">
+          <h2>Punto di partenza</h2>
+          <p id="start-state"></p>
+          <p><a id="start-url" target="_blank" rel="noopener" hidden>Apri la foto</a></p>
+          <button type="button" id="search" class="secondary">Cerca la foto più vecchia</button>
+          <p id="search-state" hidden></p>
+          <div id="proposal" hidden>
+            <p>Foto più vecchia trovata: <strong id="proposal-label"></strong></p>
+            <p><a id="proposal-url" target="_blank" rel="noopener">Apri la foto per controllare</a></p>
+            <button type="button" id="confirm">Usa questa foto</button>
+            <button type="button" id="reject" class="secondary">No</button>
+          </div>
+          <form id="paste-form">
+            <label>
+              Oppure incolla l’indirizzo di una foto
+              <input id="paste" type="url" placeholder="https://photos.google.com/photo/AF1Qip…" required />
+            </label>
+            <button type="submit" id="paste-save" class="secondary">Usa questo indirizzo</button>
+          </form>
+        </section>
+
+        <section class="card">
+          <h2>Download</h2>
+          <p id="missing" hidden></p>
+          <div id="ready">
+            <label class="check">
+              <input type="checkbox" id="delete" />
+              Dopo il download, sposta nel cestino di Google Foto ciò che è stato scaricato
+            </label>
+            <button type="button" id="start">Avvia</button>
+          </div>
+          <div id="activity" hidden>
+            <p id="activity-state"></p>
+            <button type="button" id="stop" class="secondary">Interrompi</button>
+            <p id="no-stop" hidden>
+              Lo spostamento nel cestino non si può interrompere: fermarlo a metà lascerebbe il registro incompleto.
+            </p>
+          </div>
+          <div id="result" hidden>
+            <p id="result-state"></p>
+            <ul id="result-details"></ul>
+          </div>
+          <details id="log-box">
+            <summary>Ultime righe del log</summary>
+            <pre id="log"></pre>
+          </details>
+        </section>
+      </div>
+
+      <section id="link-view" class="card" hidden>
+        <h2>Collega Google Foto</h2>
+        <p>
+          Qui sotto c’è il browser del server: tocca o clicca l’immagine, poi scrivi nel campo. Se Google propone una
+          passkey o una chiave di sicurezza, scegli <em>Prova un altro metodo</em>, per esempio la conferma sul
+          telefono.
+        </p>
+        <p id="link-loading">Apro il browser…</p>
+        <img id="screen" alt="Browser del server" hidden />
+        <form id="type-form">
+          <input
+            id="text"
+            type="password"
+            autocomplete="off"
+            autocapitalize="none"
+            autocorrect="off"
+            spellcheck="false"
+            aria-label="Testo da scrivere nel browser del server"
+            placeholder="Testo da scrivere"
+          />
+          <label class="check"><input type="checkbox" id="show-text" /> Mostra il testo</label>
+          <div class="keys">
+            <button type="button" id="type">Scrivi</button>
+            <button type="submit">Invio</button>
+            <button type="button" data-key="Tab" class="secondary">Tab</button>
+            <button type="button" data-key="Backspace" class="secondary">⌫ Cancella</button>
+            <button type="button" data-scroll="-400" class="secondary">Scorri su</button>
+            <button type="button" data-scroll="400" class="secondary">Scorri giù</button>
+            <button type="button" id="back" class="secondary">Pagina precedente</button>
+          </div>
+        </form>
+        <button type="button" id="link-cancel" class="secondary">Annulla il collegamento</button>
+      </section>
+    </main>
+
+    <dialog id="delete-dialog">
+      <h2>Spostare nel cestino?</h2>
+      <p>
+        Alla fine del download, ogni foto e video scaricato e verificato viene
+        <strong>spostato nel cestino di Google Foto</strong>, da tutti i dispositivi collegati al tuo account.
+      </p>
+      <p>
+        Le copie restano sul server. Dal cestino puoi ripristinare gli elementi finché Google li conserva. Alla fine
+        dovrai scegliere un nuovo punto di partenza.
+      </p>
+      <button type="button" id="delete-cancel" class="secondary">Annulla</button>
+      <button type="button" id="delete-confirm" class="danger">Avvia e sposta nel cestino</button>
+    </dialog>
+  </body>
+</html>

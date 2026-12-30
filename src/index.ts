@@ -5,6 +5,8 @@ import { exiftool } from 'exiftool-vendored'
 import { launchBrowser } from './browser.ts'
 import { clickPreviousArrow, getLatestPhoto, leaveSequence, visitItem } from './viewer.ts'
 import { runDeletionPhase } from './trash.ts'
+import { report } from './events.ts'
+import { isSessionValid, sessionInvalidExitCode, sessionInvalidMessage } from './session.ts'
 import { getProgress, saveProgress } from './progress.ts'
 import { cleanUrl as clean, loadRegistry, parseArgs, photoIdFromLink, upsertPending } from './deletion.ts'
 import { deletionLogFile, pendingDeletionFile, timeoutValue } from './config.ts'
@@ -27,7 +29,9 @@ const main = async (): Promise<void> => {
 
   // with --delete-after-download, every verified download is recorded as pending deletion; a sequence is one
   // entry, written only when all its photos have been visited
+  let visited = 0
   const recordItem = async (item: VisitedItem): Promise<void> => {
+    report({ type: 'visited', count: ++visited })
     if (item.sequence) {
       sequences.found++
       sequences.photos += item.entry.sequence.photos.length
@@ -36,12 +40,19 @@ const main = async (): Promise<void> => {
     if (deleteAfterDownload && item.entry) await upsertPending(pendingDeletionFile, item.entry)
   }
 
+  report({ type: 'phase', phase: 'download' })
+
   const browser = await launchBrowser({ headless, acceptDownloads: true })
 
   try {
     const page = await browser.newPage()
 
     await page.goto('https://photos.google.com')
+    if (!isSessionValid(page.url())) {
+      console.error(sessionInvalidMessage)
+      process.exitCode = sessionInvalidExitCode
+      return
+    }
 
     const latestPhoto = await getLatestPhoto(page)
     console.log('Latest Photo:', latestPhoto)
@@ -96,9 +107,12 @@ const main = async (): Promise<void> => {
     for (const url of sequences.incomplete) console.log('Incomplete sequence:', url)
 
     // only reached after "Reached the latest photo": any error or timeout above ends the run without deleting
+    let deletion = null
     if (deleteAfterDownload) {
-      await runDeletionPhase(page, { pendingDeletionFile, deletionLogFile })
+      report({ type: 'phase', phase: 'deletion' })
+      deletion = await runDeletionPhase(page, { pendingDeletionFile, deletionLogFile })
     }
+    report({ type: 'summary', summary: { sequences, deletion } })
   } finally {
     await browser.close().catch(() => {})
     await exiftool.end()

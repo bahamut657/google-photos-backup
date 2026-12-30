@@ -57,6 +57,61 @@ export const scrollToTop = async (page: Page): Promise<void> => {
   }
 }
 
+// How far one step of the search of the oldest photo scrolls: much more than a chunk, since nothing is read on the way
+const searchScroll = 3000
+
+// The tiles on screen with their position, lowest and rightmost last: the order of the page is not relied upon.
+const readTilePositions = (page: Page): Promise<{ id: string; label: string; top: number; left: number }[]> =>
+  page.evaluate(selector => {
+    const tiles = []
+    for (const tile of document.querySelectorAll(selector)) {
+      const link = tile.querySelector('a[href*="/photo/"]')
+      const id = /\/photo\/([^/?#\s]+)/.exec(link?.getAttribute('href') ?? '')?.[1]
+      const box = tile.getBoundingClientRect()
+      if (id && box.height > 0) {
+        tiles.push({ id, label: link?.getAttribute('aria-label') ?? '', top: box.top, left: box.left })
+      }
+    }
+    return tiles.sort((a, b) => a.top - b.top || a.left - b.left)
+  }, tileSelector)
+
+/*
+  Scrolls the grid to its bottom and returns the last tile, the oldest photo of the library. The end is reached when
+  the tiles on screen, positions included, stop changing, checked again after a pause as for gridEnded.
+  Null when the grid has no tiles, 'too-long' when the step limit is reached first: a photo from the middle of the
+  library must never be proposed, since every older one would be skipped without notice.
+*/
+export const findOldestTile = async (
+  page: Page,
+  maxSteps: number = maxScrollSteps
+): Promise<{ id: string; label: string } | 'too-long' | null> => {
+  const fingerprint = async () => {
+    const tiles = await readTilePositions(page)
+    return { tiles, key: tiles.map(t => `${t.id}@${Math.round(t.top)}`).join(',') }
+  }
+  await moveMouseToGrid(page)
+  let previous = ''
+  let unchanged = 0
+  for (let step = 0; step < maxSteps; step++) {
+    const current = await fingerprint()
+    unchanged = current.key === previous ? unchanged + 1 : 0
+    previous = current.key
+    if (unchanged >= 3) {
+      await sleep(gridSettleMs)
+      await scrollGrid(page, searchScroll)
+      const again = await fingerprint()
+      if (again.key === current.key) {
+        const last = again.tiles[again.tiles.length - 1]
+        return last ? { id: last.id, label: last.label } : null
+      }
+      unchanged = 0
+      previous = again.key
+    }
+    await scrollGrid(page, searchScroll)
+  }
+  return 'too-long'
+}
+
 // Moves the grid tile of the given photo id into the viewport. If it is not already on screen, the grid
 // is scrolled to the top and then down in chunks, until the tile is in view or the end of the grid is reached.
 // Returns its locator, or null when the tile is not in the grid.
